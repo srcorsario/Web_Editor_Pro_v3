@@ -55,26 +55,45 @@ function mostrarOverlayCarga(texto) {
     overlay.style.display = 'flex';
 }
 
-// NUEVO (3 dic): fetch a Gemini que, si el modelo está saturado (503 "high demand", 500, 504),
-// ESPERA y reintenta con la MISMA key antes de rendirse. Antes solo se rotaba de key, pero la
-// saturación es del modelo (de Google), no de la key: rotar no servía y fallaba enseguida.
-// Esperas: GEMINI_ESPERAS_SATURADO (segundos). Devuelve la última Response (como fetch()).
+// NUEVO (3 dic): fetch a Gemini tolerante a saturación. Si el modelo responde "saturado"
+// (503 "high demand", 500, 504) se prueba AL MOMENTO el siguiente modelo de reserva
+// (GEMINI_MODELOS_RESERVA, misma key); si un modelo de reserva no existe o no admite la petición
+// (400/404) se salta. Solo si TODOS están saturados se espera (GEMINI_ESPERAS_SATURADO) y se
+// vuelve a empezar por el principal. Rotar de key no arregla la saturación: es del modelo.
+// Devuelve la última Response (como fetch()).
 async function fetchGeminiConEspera(url, opciones) {
     const esperas = window.GEMINI_ESPERAS_SATURADO || [3, 6, 12, 20];
-    let response;
-    for (let i = 0; i <= esperas.length; i++) {
-        response = await fetch(url, opciones);
-        if (![500, 503, 504].includes(response.status) || i === esperas.length) return response;
-        const seg = esperas[i];
-        const textoEl = document.getElementById('loading-text');
-        const overlay = document.getElementById('loading-overlay');
-        const textoPrevio = textoEl ? textoEl.textContent : '';
-        if (textoEl && overlay && overlay.style.display !== 'none') textoEl.textContent = `⏳ Gemini saturado, reintento ${i + 1}/${esperas.length} en ${seg}s...`;
-        if (typeof UI !== 'undefined' && typeof UI.log === 'function') UI.log(`[Aviso] Gemini saturado (HTTP ${response.status}). Reintento ${i + 1}/${esperas.length} en ${seg}s...`);
+    const m = url.match(/\/models\/([^:]+):/);
+    const principal = m ? m[1] : null;
+    const modelos = principal ? [principal, ...(window.GEMINI_MODELOS_RESERVA || []).filter(x => x && x !== principal)] : [null];
+    const textoEl = document.getElementById('loading-text');
+    const overlay = document.getElementById('loading-overlay');
+    const overlayVisible = () => textoEl && overlay && overlay.style.display !== 'none';
+    const log = (t) => { if (typeof UI !== 'undefined' && typeof UI.log === 'function') UI.log(t); console.warn('[Gemini] ' + t); };
+    const textoPrevio = textoEl ? textoEl.textContent : '';
+
+    let ultimaSaturada = null;
+    for (let ronda = 0; ronda <= esperas.length; ronda++) {
+        for (let i = 0; i < modelos.length; i++) {
+            const urlModelo = modelos[i] ? url.replace(`/models/${principal}:`, `/models/${modelos[i]}:`) : url;
+            if (i > 0) {
+                log(`Probando modelo de reserva ${modelos[i]}...`);
+                if (overlayVisible()) textoEl.textContent = `⏳ Gemini saturado, probando ${modelos[i]}...`;
+            }
+            const response = await fetch(urlModelo, opciones);
+            if ([500, 503, 504].includes(response.status)) { ultimaSaturada = response; log(`${modelos[i] || 'modelo'} saturado (HTTP ${response.status}).`); continue; }
+            if (i > 0 && [400, 404].includes(response.status)) { log(`${modelos[i]} no disponible (HTTP ${response.status}), se salta.`); continue; }
+            if (overlayVisible()) textoEl.textContent = textoPrevio;
+            return response;
+        }
+        if (ronda === esperas.length) break;
+        const seg = esperas[ronda];
+        log(`Todos los modelos saturados. Reintento ${ronda + 1}/${esperas.length} en ${seg}s...`);
+        if (overlayVisible()) textoEl.textContent = `⏳ Gemini saturado, reintento ${ronda + 1}/${esperas.length} en ${seg}s...`;
         await new Promise(r => setTimeout(r, seg * 1000));
-        if (textoEl && overlay && overlay.style.display !== 'none') textoEl.textContent = textoPrevio;
     }
-    return response;
+    if (overlayVisible()) textoEl.textContent = textoPrevio;
+    return ultimaSaturada;
 }
 
 function ocultarOverlayCarga() {
