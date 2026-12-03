@@ -108,6 +108,15 @@ function getCsvUrl(modo) {
 // conservar más margen de razonamiento que el mínimo, dado que son tareas de traducción con reglas
 // de fidelidad terminológica (ternera=beef, etc.) que sí se benefician de algo de razonamiento.
 const GEMINI_THINKING_LEVEL = "medium";
+// NUEVO (3 dic, optimización velocidad): nivel de "pensamiento" SOLO para las llamadas que
+// TRADUCEN un texto ya escrito (Auto-Traducir nombres, Info a otros idiomas, y sus lotes).
+// La redacción de la ficha ES/EN y las 3 opciones EN siguen con GEMINI_THINKING_LEVEL ("medium").
+// Si notas peor calidad en las traducciones, vuelve a ponerlo a "medium".
+const GEMINI_THINKING_LEVEL_TRADUCCION = "low";
+// NUEVO (3 dic): en vez de pedir los 24 idiomas en UNA respuesta (larguísima, se escribe en serie),
+// se parten en este nº de grupos y se piden EN PARALELO (cada grupo empieza por una key distinta).
+// 1 = comportamiento antiguo (todo en una llamada).
+const TRADUCCION_GRUPOS_IDIOMAS = 4;
 const GEMINI_ENDPOINT_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent";
 const GEMINI_ENDPOINT_URL_INFO_OTROS = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent";
 
@@ -153,6 +162,8 @@ window.WEBAPP_URL_MENUS_ESPECIALES = WEBAPP_URL_MENUS_ESPECIALES;
 window.GEMINI_ENDPOINT_URL = GEMINI_ENDPOINT_URL;
 window.GEMINI_ENDPOINT_URL_INFO_OTROS = GEMINI_ENDPOINT_URL_INFO_OTROS;
 window.GEMINI_THINKING_LEVEL = GEMINI_THINKING_LEVEL;
+window.GEMINI_THINKING_LEVEL_TRADUCCION = GEMINI_THINKING_LEVEL_TRADUCCION;
+window.TRADUCCION_GRUPOS_IDIOMAS = TRADUCCION_GRUPOS_IDIOMAS;
 window.TRADUCCION_TAMANO_LOTE = TRADUCCION_TAMANO_LOTE;
 window.INFO_EXTENDIDA_TAMANO_LOTE = INFO_EXTENDIDA_TAMANO_LOTE;
 window.INFO_OTROS_IDIOMAS_TAMANO_LOTE = INFO_OTROS_IDIOMAS_TAMANO_LOTE;

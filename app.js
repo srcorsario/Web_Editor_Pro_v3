@@ -1249,12 +1249,24 @@ function cerrarModalTraduccionEN() {
     if (modal) modal.style.display = 'none'; 
 } 
 
+// NUEVO (3 dic): parte una lista en n grupos lo más iguales posible (para pedir idiomas en paralelo).
+function partirEnGrupos(lista, n) {
+    n = Math.max(1, Math.min(n || 1, lista.length));
+    const grupos = Array.from({ length: n }, () => []);
+    lista.forEach((x, i) => grupos[Math.floor(i * n / lista.length)].push(x));
+    return grupos.filter(g => g.length > 0);
+}
+
+// MODIFICADO (3 dic, optimización velocidad): antes UNA llamada a Gemini para los ~24 idiomas.
+// Ahora los idiomas se parten en TRADUCCION_GRUPOS_IDIOMAS grupos que se piden EN PARALELO (cada
+// grupo empieza por una key distinta y rota si falla) y con thinkingLevel de traducción ("low").
+// Si algún grupo falla, se rellenan igualmente los idiomas que sí llegaron y se avisa de cuáles faltan.
 async function ejecutarTraduccionAutomatica() { 
     const btn = document.getElementById('btn-autotraducir'); 
     if (!btn) return; 
     
     const originalText = btn.innerText;
-    btn.innerText = "✨ Traduciendo con Gemini 2.5...";
+    btn.innerText = "✨ Traduciendo con Gemini...";
     btn.disabled = true;
 
     const esVino = esIdVino(platoEditandoId); // MODIFICADO (30 oct)
@@ -1263,92 +1275,86 @@ async function ejecutarTraduccionAutomatica() {
     if (typeof getKeys === 'function') keys = getKeys();
     if (keys.length === 0) { alert("❌ No hay API Keys de Gemini configuradas."); btn.innerText = originalText; btn.disabled = false; return; }
 
-    // NUEVO (18 sept): misma rueda de carga a pantalla completa que en generarTraduccionEN() --
-    // esta llamada traduce a ~24 idiomas de golpe y puede tardar bastante, sobre todo si hay que
-    // reintentar con varias claves por un 503 "modelo saturado" de Gemini.
     mostrarOverlayCarga("✨ Traduciendo al resto de idiomas...");
 
     const textoCompletoEs = construirTextoCompletoParaTraducir('es').replace(/"/g, "'");
     const textoCompletoEn = construirTextoCompletoParaTraducir('en').replace(/"/g, "'");
     const idiomasObjetivo = window.IDIOMAS_ORDEN ? window.IDIOMAS_ORDEN.filter(l => l !== 'es' && l !== 'en').map(l => l.toUpperCase()) : [];
-    
-    // Prompt centralizado en prompts.js (window.PROMPTS.autoTraduccionResto)
-    const instruccion = window.PROMPTS.autoTraduccionResto(textoCompletoEs, textoCompletoEn, esVino, idiomasObjetivo);
-    
-    let exito = false; 
-    let intentos = 0; 
-    let ultimoError = ""; 
-    
-    while (!exito && intentos < keys.length) {
-        try {
-            const apiKey = keys[intentos];
-            if (typeof UI !== 'undefined' && typeof UI.log === 'function') UI.log(`[Info] Usando Key ${intentos + 1}/${keys.length}...`);
-            const response = await fetch(`${GEMINI_ENDPOINT_URL}?key=${apiKey}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ contents: [{ parts: [{ text: instruccion }] }], generationConfig: { maxOutputTokens: window.GEMINI_MAX_OUTPUT_TOKENS || 65536, thinkingConfig: { thinkingLevel: window.GEMINI_THINKING_LEVEL || "medium" } } })
-            });
+    const grupos = partirEnGrupos(idiomasObjetivo, window.TRADUCCION_GRUPOS_IDIOMAS || 4);
 
-            const data = await response.json();
+    const resultados = await Promise.all(grupos.map((grupo, g) =>
+        traducirNombreGrupoIdiomas(textoCompletoEs, textoCompletoEn, esVino, grupo, keys, g)
+    ));
 
-            if (!response.ok || data.error) { 
-                ultimoError = data.error?.message || "Error HTTP " + response.status; 
-                if (data.error?.code === 429 || response.status === 429) await new Promise(r => setTimeout(r, 3000));
-                intentos++; 
-                continue; 
-            } 
-            
-            const txt = (typeof extraerTextoCompletoRespuesta === 'function') ? extraerTextoCompletoRespuesta(data.candidates?.[0]) : data.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (txt) {
-                const traducciones = extraerJSON(txt);
-                // CORREGIDO: Gemini a veces devuelve las claves de idioma en minúscula
-                // pese a pedirse en MAYÚSCULAS (o viceversa). Antes esto hacía que
-                // traducciones[l] fallara en silencio (ningún campo se rellenaba pero
-                // exito se marcaba true igualmente, sin avisar al usuario). Ahora se
-                // busca la clave sin distinguir mayúsculas/minúsculas.
-                const clavesRespuesta = Object.keys(traducciones);
-                let rellenados = 0;
-                idiomasObjetivo.forEach(l => {
-                    const claveReal = clavesRespuesta.find(k => k.toUpperCase() === l.toUpperCase());
-                    const valor = claveReal ? traducciones[claveReal] : undefined;
-                    if (valor) {
-                        rellenados++;
-                        const desglosado = desglosarNombre(valor);
-                        const finalName = esVino ? formatWineName(desglosado.nombre) : desglosado.nombre;
-                        const inputField = document.getElementById(`edit-${l.toLowerCase()}`);
-                        if (inputField) inputField.value = finalName;
+    let rellenados = 0;
+    const faltan = [];
+    const errores = [];
+    resultados.forEach((res, g) => {
+        if (!res.ok) { faltan.push(...grupos[g]); errores.push(res.error); return; }
+        const traducciones = res.traducciones;
+        // Claves de idioma sin distinguir mayúsculas/minúsculas (Gemini a veces las cambia).
+        const clavesRespuesta = Object.keys(traducciones);
+        grupos[g].forEach(l => {
+            const claveReal = clavesRespuesta.find(k => k.toUpperCase() === l.toUpperCase());
+            const valor = claveReal ? traducciones[claveReal] : undefined;
+            if (!valor) { faltan.push(l); return; }
+            rellenados++;
+            const desglosado = desglosarNombre(valor);
+            const finalName = esVino ? formatWineName(desglosado.nombre) : desglosado.nombre;
+            const inputField = document.getElementById(`edit-${l.toLowerCase()}`);
+            if (inputField) inputField.value = finalName;
 
-                        const inputUva = document.getElementById(`edit-${l.toLowerCase()}-uvas`);
-                        if (inputUva && inputUva.style.display !== "none") {
-                            inputUva.value = desglosado.uvas;
-                        }
-                    }
-                });
-                // NUEVO: si la IA respondió pero ninguna traducción coincidió con los
-                // idiomas pedidos, no lo tratamos como éxito: reintenta con la
-                // siguiente key y, si se agotan, se avisa con el alert de abajo en
-                // vez de cerrar el modal como si todo hubiera ido bien.
-                if (rellenados > 0) {
-                    exito = true;
-                } else {
-                    ultimoError = "La respuesta de Gemini no contenía ninguna de las claves de idioma esperadas (" + idiomasObjetivo.join(', ') + ").";
-                    intentos++;
-                }
+            const inputUva = document.getElementById(`edit-${l.toLowerCase()}-uvas`);
+            if (inputUva && inputUva.style.display !== "none") {
+                inputUva.value = desglosado.uvas;
             }
-        } catch(err) {
-            ultimoError = err.message;
-            intentos++;
-        }
-    }
+        });
+    });
 
     ocultarOverlayCarga();
 
-    if (!exito) {
-        alert("❌ Error al traducir con Gemini.\nDetalles del error: " + ultimoError);
+    if (rellenados === 0) {
+        alert("❌ Error al traducir con Gemini.\nDetalles del error: " + (errores.filter(Boolean).join(" | ") || "respuesta sin idiomas"));
+    } else if (faltan.length > 0) {
+        alert(`⚠️ Traducido a ${rellenados} idiomas, pero faltan: ${faltan.join(', ')}.\nPulsa otra vez "Auto-Traducir" para reintentar.`);
     }
 
     btn.innerText = originalText;
     btn.disabled = false;
+}
+
+// NUEVO (3 dic): traduce el nombre a UN grupo de idiomas. Empieza por la key nº "desplazamiento"
+// (así cada grupo en paralelo usa una key distinta) y rota por todas si falla.
+// Devuelve { ok, traducciones, error }. Nunca lanza excepción.
+async function traducirNombreGrupoIdiomas(textoCompletoEs, textoCompletoEn, esVino, grupo, keys, desplazamiento) {
+    const instruccion = window.PROMPTS.autoTraduccionResto(textoCompletoEs, textoCompletoEn, esVino, grupo);
+    let ultimoError = "";
+    for (let intentos = 0; intentos < keys.length; intentos++) {
+        const numKey = (desplazamiento + intentos) % keys.length;
+        try {
+            if (typeof UI !== 'undefined' && typeof UI.log === 'function') UI.log(`[Info] Grupo ${grupo.join(',')}: usando Key ${numKey + 1}/${keys.length}...`);
+            const response = await fetch(`${GEMINI_ENDPOINT_URL}?key=${keys[numKey]}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ contents: [{ parts: [{ text: instruccion }] }], generationConfig: { maxOutputTokens: window.GEMINI_MAX_OUTPUT_TOKENS || 65536, thinkingConfig: { thinkingLevel: window.GEMINI_THINKING_LEVEL_TRADUCCION || "low" } } })
+            });
+            const data = await response.json();
+            if (!response.ok || data.error) {
+                ultimoError = data.error?.message || "Error HTTP " + response.status;
+                if (data.error?.code === 429 || response.status === 429) await new Promise(r => setTimeout(r, 3000));
+                continue;
+            }
+            const txt = (typeof extraerTextoCompletoRespuesta === 'function') ? extraerTextoCompletoRespuesta(data.candidates?.[0]) : data.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (!txt) { ultimoError = "La API no devolvió contenido."; continue; }
+            const traducciones = extraerJSON(txt);
+            const claves = Object.keys(traducciones || {}).map(k => k.toUpperCase());
+            if (grupo.some(l => claves.includes(l.toUpperCase()))) return { ok: true, traducciones };
+            ultimoError = "La respuesta no contenía ninguna de las claves esperadas (" + grupo.join(', ') + ").";
+        } catch (err) {
+            ultimoError = err.message;
+        }
+    }
+    return { ok: false, error: ultimoError };
 }
 
 function aplicarCambiosPlato() {
@@ -1496,15 +1502,18 @@ function aplicarCambiosPlato() {
 // ejecutarTraduccionAutomatica(), extraído aquí para reutilizarlo. Devuelve el JSON ya
 // parseado, o null si ninguna key tuvo éxito (nunca lanza excepción: este flujo es 100% en
 // segundo plano y no debe interrumpir al usuario con ningún alert()).
-async function llamarGeminiConReintentos(instruccion, keys) {
+// MODIFICADO (3 dic): parámetros opcionales nivelPensamiento (por defecto GEMINI_THINKING_LEVEL) y
+// desplazamiento (key por la que empezar, para que llamadas en paralelo no usen todas la misma).
+async function llamarGeminiConReintentos(instruccion, keys, nivelPensamiento, desplazamiento) {
     let intentos = 0;
+    const inicio = desplazamiento || 0;
     while (intentos < keys.length) {
         try {
-            const apiKey = keys[intentos];
+            const apiKey = keys[(inicio + intentos) % keys.length];
             const response = await fetch(`${GEMINI_ENDPOINT_URL}?key=${apiKey}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ contents: [{ parts: [{ text: instruccion }] }], generationConfig: { maxOutputTokens: window.GEMINI_MAX_OUTPUT_TOKENS || 65536, thinkingConfig: { thinkingLevel: window.GEMINI_THINKING_LEVEL || "medium" } } })
+                body: JSON.stringify({ contents: [{ parts: [{ text: instruccion }] }], generationConfig: { maxOutputTokens: window.GEMINI_MAX_OUTPUT_TOKENS || 65536, thinkingConfig: { thinkingLevel: nivelPensamiento || window.GEMINI_THINKING_LEVEL || "medium" } } })
             });
             const data = await response.json();
             if (!response.ok || data.error) {
@@ -1731,32 +1740,48 @@ async function generarInfoOtrosIdiomasPlato(p, keys, infoEsObj, infoEnObj) {
     const idiomasObjetivo = (window.IDIOMAS_ORDEN || []).filter(l => l !== 'es' && l !== 'en');
     if (idiomasObjetivo.length === 0) { window.platosInfoOtrosIdiomasFallidos.delete(p.id); return true; }
 
+    // MODIFICADO (3 dic, optimización velocidad): antes UNA llamada con los ~24 idiomas (respuesta
+    // enorme escrita en serie). Ahora se parten en TRADUCCION_GRUPOS_IDIOMAS grupos pedidos EN
+    // PARALELO, cada uno empezando por una key distinta y con thinkingLevel de traducción ("low").
+    // Cada grupo reintenta por su cuenta; lo que llegue bien se guarda aunque otro grupo falle.
     const MAX_INTENTOS_OTROS = 2;
-    let traducciones = null;
-    for (let intento = 0; intento < MAX_INTENTOS_OTROS && !traducciones; intento++) {
-        const promptOtros = window.PROMPTS.infoOtrosIdiomasLote(
-            [{ esVino: esVino, infoEs: infoEsObj, infoEn: infoEnObj }],
-            idiomasObjetivo.map(l => l.toUpperCase())
-        );
-        const resultadoOtros = await llamarGeminiConReintentos(promptOtros, keys);
-        traducciones = resultadoOtros ? (resultadoOtros['0'] || resultadoOtros[0]) : null;
-    }
+    const grupos = partirEnGrupos(idiomasObjetivo, window.TRADUCCION_GRUPOS_IDIOMAS || 4);
+    const nivel = window.GEMINI_THINKING_LEVEL_TRADUCCION || "low";
 
-    if (!traducciones) {
-        window.platosInfoOtrosIdiomasFallidos.add(p.id);
-        logInfoAutomatica(`Falló la traducción de Info al resto de idiomas del plato "${p['es'] || ''}" (ID ${p.id}) tras ${MAX_INTENTOS_OTROS} intento(s).`, p.id, true);
-        return false;
-    }
+    const resultadosGrupos = await Promise.all(grupos.map(async (grupo, g) => {
+        for (let intento = 0; intento < MAX_INTENTOS_OTROS; intento++) {
+            const promptOtros = window.PROMPTS.infoOtrosIdiomasLote(
+                [{ esVino: esVino, infoEs: infoEsObj, infoEn: infoEnObj }],
+                grupo.map(l => l.toUpperCase())
+            );
+            const res = await llamarGeminiConReintentos(promptOtros, keys, nivel, g + intento);
+            const t = res ? (res['0'] || res[0]) : null;
+            if (t && typeof t === 'object') return t;
+        }
+        return null;
+    }));
 
     p.info = p.info || {};
     const paraGuardar = {};
-    idiomasObjetivo.forEach(l => {
-        const valor = traducciones[l.toUpperCase()] || traducciones[l];
-        if (valor) { p.info[l] = JSON.stringify(valor); paraGuardar[l] = valor; }
+    const faltan = [];
+    grupos.forEach((grupo, g) => {
+        const t = resultadosGrupos[g];
+        grupo.forEach(l => {
+            const clave = t ? Object.keys(t).find(k => k.toUpperCase() === l.toUpperCase()) : null;
+            const valor = clave ? t[clave] : null;
+            if (valor) { p.info[l] = JSON.stringify(valor); paraGuardar[l] = valor; }
+            else faltan.push(l);
+        });
     });
     if (Object.keys(paraGuardar).length > 0) {
         window.hayCambiosSinGuardar = true;
         await guardarInfoPlatoEnBackend(p.id, paraGuardar);
+    }
+
+    if (faltan.length > 0) {
+        window.platosInfoOtrosIdiomasFallidos.add(p.id);
+        logInfoAutomatica(`Falló la traducción de Info de "${p['es'] || ''}" (ID ${p.id}) en: ${faltan.join(', ').toUpperCase()} (tras ${MAX_INTENTOS_OTROS} intento(s) por grupo). El resto de idiomas sí se guardó.`, p.id, true);
+        return false;
     }
     window.platosInfoOtrosIdiomasFallidos.delete(p.id);
     return true;
