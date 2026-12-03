@@ -172,7 +172,7 @@ export const UIBatchNombres = {
                     // rotar por error — antes solo se veía "Rotando Key" en el log, así que si todo
                     // iba bien no había forma de saber si se estaban llegando a usar las keys nuevas.
                     window.UI.log(`[Info] Usando Key ${miKeyIndex + 1}/${listaClavesAPI.length} (fila(s) ${itemsLote.map(it => it.fila + 2).join(', ')})...`);
-                    const callResponse = await fetch(`${window.GEMINI_ENDPOINT_URL || 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent'}?key=${listaClavesAPI[miKeyIndex]}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: promptTraduccion }] }], generationConfig: { maxOutputTokens: window.GEMINI_MAX_OUTPUT_TOKENS || 65536, thinkingConfig: { thinkingLevel: window.GEMINI_THINKING_LEVEL_TRADUCCION || "low" } } }) });
+                    const callResponse = await fetch(`${window.GEMINI_ENDPOINT_URL_TRADUCCION || window.GEMINI_ENDPOINT_URL || 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent'}?key=${listaClavesAPI[miKeyIndex]}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contents: [{ parts: [{ text: promptTraduccion }] }], generationConfig: { maxOutputTokens: window.GEMINI_MAX_OUTPUT_TOKENS || 65536, thinkingConfig: { thinkingLevel: window.GEMINI_THINKING_LEVEL_TRADUCCION || "low" } } }) });
 
                     const textResponse = await callResponse.text();
                     let respuestaJsonData;

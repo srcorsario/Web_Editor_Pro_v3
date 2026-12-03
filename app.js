@@ -80,7 +80,17 @@ async function fetchGeminiConEspera(url, opciones) {
                 log(`Probando modelo de reserva ${modelos[i]}...`);
                 if (overlayVisible()) textoEl.textContent = `⏳ Gemini saturado, probando ${modelos[i]}...`;
             }
-            const response = await fetch(urlModelo, opciones);
+            const ctl = new AbortController();
+            const tope = setTimeout(() => ctl.abort(), (window.GEMINI_TIMEOUT_SEG || 45) * 1000);
+            let response;
+            try {
+                response = await fetch(urlModelo, Object.assign({}, opciones, { signal: ctl.signal }));
+            } catch (err) {
+                clearTimeout(tope);
+                if (err && err.name === 'AbortError') { log(`${modelos[i] || 'modelo'} tarda demasiado (> ${window.GEMINI_TIMEOUT_SEG || 45}s), se corta.`); continue; }
+                throw err;
+            }
+            clearTimeout(tope);
             if ([500, 503, 504].includes(response.status)) { ultimaSaturada = response; log(`${modelos[i] || 'modelo'} saturado (HTTP ${response.status}).`); continue; }
             if (i > 0 && [400, 404].includes(response.status)) { log(`${modelos[i]} no disponible (HTTP ${response.status}), se salta.`); continue; }
             if (overlayVisible()) textoEl.textContent = textoPrevio;
@@ -93,7 +103,8 @@ async function fetchGeminiConEspera(url, opciones) {
         await new Promise(r => setTimeout(r, seg * 1000));
     }
     if (overlayVisible()) textoEl.textContent = textoPrevio;
-    return ultimaSaturada;
+    if (ultimaSaturada) return ultimaSaturada;
+    throw new Error("Gemini no respondió a tiempo con ningún modelo.");
 }
 
 function ocultarOverlayCarga() {
@@ -1374,7 +1385,7 @@ async function traducirNombreGrupoIdiomas(textoCompletoEs, textoCompletoEn, esVi
         const numKey = (desplazamiento + intentos) % keys.length;
         try {
             if (typeof UI !== 'undefined' && typeof UI.log === 'function') UI.log(`[Info] Grupo ${grupo.join(',')}: usando Key ${numKey + 1}/${keys.length}...`);
-            const response = await fetchGeminiConEspera(`${GEMINI_ENDPOINT_URL}?key=${keys[numKey]}`, {
+            const response = await fetchGeminiConEspera(`${window.GEMINI_ENDPOINT_URL_TRADUCCION || GEMINI_ENDPOINT_URL}?key=${keys[numKey]}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ contents: [{ parts: [{ text: instruccion }] }], generationConfig: { maxOutputTokens: window.GEMINI_MAX_OUTPUT_TOKENS || 65536, thinkingConfig: { thinkingLevel: window.GEMINI_THINKING_LEVEL_TRADUCCION || "low" } } })
@@ -1545,13 +1556,13 @@ function aplicarCambiosPlato() {
 // segundo plano y no debe interrumpir al usuario con ningún alert()).
 // MODIFICADO (3 dic): parámetros opcionales nivelPensamiento (por defecto GEMINI_THINKING_LEVEL) y
 // desplazamiento (key por la que empezar, para que llamadas en paralelo no usen todas la misma).
-async function llamarGeminiConReintentos(instruccion, keys, nivelPensamiento, desplazamiento) {
+async function llamarGeminiConReintentos(instruccion, keys, nivelPensamiento, desplazamiento, urlEndpoint) {
     let intentos = 0;
     const inicio = desplazamiento || 0;
     while (intentos < keys.length) {
         try {
             const apiKey = keys[(inicio + intentos) % keys.length];
-            const response = await fetchGeminiConEspera(`${GEMINI_ENDPOINT_URL}?key=${apiKey}`, {
+            const response = await fetchGeminiConEspera(`${urlEndpoint || GEMINI_ENDPOINT_URL}?key=${apiKey}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ contents: [{ parts: [{ text: instruccion }] }], generationConfig: { maxOutputTokens: window.GEMINI_MAX_OUTPUT_TOKENS || 65536, thinkingConfig: { thinkingLevel: nivelPensamiento || window.GEMINI_THINKING_LEVEL || "medium" } } })
@@ -1795,7 +1806,7 @@ async function generarInfoOtrosIdiomasPlato(p, keys, infoEsObj, infoEnObj) {
                 [{ esVino: esVino, infoEs: infoEsObj, infoEn: infoEnObj }],
                 grupo.map(l => l.toUpperCase())
             );
-            const res = await llamarGeminiConReintentos(promptOtros, keys, nivel, g + intento);
+            const res = await llamarGeminiConReintentos(promptOtros, keys, nivel, g + intento, window.GEMINI_ENDPOINT_URL_TRADUCCION);
             const t = res ? (res['0'] || res[0]) : null;
             if (t && typeof t === 'object') return t;
         }

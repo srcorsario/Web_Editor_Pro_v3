@@ -122,9 +122,17 @@ const TRADUCCION_GRUPOS_IDIOMAS = 4;
 const GEMINI_ESPERAS_SATURADO = [3, 6, 12, 20];
 // NUEVO (3 dic): modelos de reserva (en orden) si el principal (gemini-3.6-flash) responde
 // "saturado". Se prueban al momento con la misma key. [] = desactivado.
-const GEMINI_MODELOS_RESERVA = ["gemini-3.7-flash", "gemini-3.5-flash"];
+// MODIFICADO (3 dic, diagnóstico real con las 12 keys): 3.7-flash y flash-latest daban 503 en
+// TODAS; 3.6-flash y 3.5-flash respondían pero tardaban 35-40 s solo para decir "hola";
+// 3.5-flash-lite respondía en ~1 s con todas. Por eso la reserva es 3.5-flash-lite.
+const GEMINI_MODELOS_RESERVA = ["gemini-3.5-flash-lite"];
+// NUEVO (3 dic): si el modelo principal tarda más de esto (segundos), se corta y se pasa a la reserva.
+const GEMINI_TIMEOUT_SEG = 45;
+// NUEVO (3 dic): modelo para TRADUCIR (Auto-Traducir nombres, Info a otros idiomas y sus lotes).
+// La redacción de la ficha ES/EN y las 3 opciones EN siguen con GEMINI_ENDPOINT_URL (3.6-flash).
+const GEMINI_ENDPOINT_URL_TRADUCCION = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
 const GEMINI_ENDPOINT_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent";
-const GEMINI_ENDPOINT_URL_INFO_OTROS = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent";
+const GEMINI_ENDPOINT_URL_INFO_OTROS = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"; // MODIFICADO (3 dic): antes 3.6-flash
 
 // CONTROL DE LOTES INDEPENDIENTES PARA LA ARQUITECTURA DE DOS FASES
 const TRADUCCION_TAMANO_LOTE = 3;       // Lote para traducción masiva de nombres
@@ -172,6 +180,8 @@ window.GEMINI_THINKING_LEVEL_TRADUCCION = GEMINI_THINKING_LEVEL_TRADUCCION;
 window.TRADUCCION_GRUPOS_IDIOMAS = TRADUCCION_GRUPOS_IDIOMAS;
 window.GEMINI_ESPERAS_SATURADO = GEMINI_ESPERAS_SATURADO;
 window.GEMINI_MODELOS_RESERVA = GEMINI_MODELOS_RESERVA;
+window.GEMINI_TIMEOUT_SEG = GEMINI_TIMEOUT_SEG;
+window.GEMINI_ENDPOINT_URL_TRADUCCION = GEMINI_ENDPOINT_URL_TRADUCCION;
 window.TRADUCCION_TAMANO_LOTE = TRADUCCION_TAMANO_LOTE;
 window.INFO_EXTENDIDA_TAMANO_LOTE = INFO_EXTENDIDA_TAMANO_LOTE;
 window.INFO_OTROS_IDIOMAS_TAMANO_LOTE = INFO_OTROS_IDIOMAS_TAMANO_LOTE;
