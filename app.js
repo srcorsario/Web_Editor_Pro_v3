@@ -55,6 +55,28 @@ function mostrarOverlayCarga(texto) {
     overlay.style.display = 'flex';
 }
 
+// NUEVO (3 dic): fetch a Gemini que, si el modelo está saturado (503 "high demand", 500, 504),
+// ESPERA y reintenta con la MISMA key antes de rendirse. Antes solo se rotaba de key, pero la
+// saturación es del modelo (de Google), no de la key: rotar no servía y fallaba enseguida.
+// Esperas: GEMINI_ESPERAS_SATURADO (segundos). Devuelve la última Response (como fetch()).
+async function fetchGeminiConEspera(url, opciones) {
+    const esperas = window.GEMINI_ESPERAS_SATURADO || [3, 6, 12, 20];
+    let response;
+    for (let i = 0; i <= esperas.length; i++) {
+        response = await fetch(url, opciones);
+        if (![500, 503, 504].includes(response.status) || i === esperas.length) return response;
+        const seg = esperas[i];
+        const textoEl = document.getElementById('loading-text');
+        const overlay = document.getElementById('loading-overlay');
+        const textoPrevio = textoEl ? textoEl.textContent : '';
+        if (textoEl && overlay && overlay.style.display !== 'none') textoEl.textContent = `⏳ Gemini saturado, reintento ${i + 1}/${esperas.length} en ${seg}s...`;
+        if (typeof UI !== 'undefined' && typeof UI.log === 'function') UI.log(`[Aviso] Gemini saturado (HTTP ${response.status}). Reintento ${i + 1}/${esperas.length} en ${seg}s...`);
+        await new Promise(r => setTimeout(r, seg * 1000));
+        if (textoEl && overlay && overlay.style.display !== 'none') textoEl.textContent = textoPrevio;
+    }
+    return response;
+}
+
 function ocultarOverlayCarga() {
     const overlay = document.getElementById('loading-overlay');
     if (overlay) overlay.style.display = 'none';
@@ -1113,7 +1135,7 @@ async function generarTraduccionEN() {
         try {
             const apiKey = keys[intentos];
             if (typeof UI !== 'undefined' && typeof UI.log === 'function') UI.log(`[Info] Usando Key ${intentos + 1}/${keys.length}...`);
-            const response = await fetch(`${GEMINI_ENDPOINT_URL}?key=${apiKey}`, {
+            const response = await fetchGeminiConEspera(`${GEMINI_ENDPOINT_URL}?key=${apiKey}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ contents: [{ parts: [{ text: instruccion }] }], generationConfig: { maxOutputTokens: window.GEMINI_MAX_OUTPUT_TOKENS || 65536, thinkingConfig: { thinkingLevel: window.GEMINI_THINKING_LEVEL || "medium" } } })
@@ -1333,7 +1355,7 @@ async function traducirNombreGrupoIdiomas(textoCompletoEs, textoCompletoEn, esVi
         const numKey = (desplazamiento + intentos) % keys.length;
         try {
             if (typeof UI !== 'undefined' && typeof UI.log === 'function') UI.log(`[Info] Grupo ${grupo.join(',')}: usando Key ${numKey + 1}/${keys.length}...`);
-            const response = await fetch(`${GEMINI_ENDPOINT_URL}?key=${keys[numKey]}`, {
+            const response = await fetchGeminiConEspera(`${GEMINI_ENDPOINT_URL}?key=${keys[numKey]}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ contents: [{ parts: [{ text: instruccion }] }], generationConfig: { maxOutputTokens: window.GEMINI_MAX_OUTPUT_TOKENS || 65536, thinkingConfig: { thinkingLevel: window.GEMINI_THINKING_LEVEL_TRADUCCION || "low" } } })
@@ -1510,7 +1532,7 @@ async function llamarGeminiConReintentos(instruccion, keys, nivelPensamiento, de
     while (intentos < keys.length) {
         try {
             const apiKey = keys[(inicio + intentos) % keys.length];
-            const response = await fetch(`${GEMINI_ENDPOINT_URL}?key=${apiKey}`, {
+            const response = await fetchGeminiConEspera(`${GEMINI_ENDPOINT_URL}?key=${apiKey}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ contents: [{ parts: [{ text: instruccion }] }], generationConfig: { maxOutputTokens: window.GEMINI_MAX_OUTPUT_TOKENS || 65536, thinkingConfig: { thinkingLevel: nivelPensamiento || window.GEMINI_THINKING_LEVEL || "medium" } } })

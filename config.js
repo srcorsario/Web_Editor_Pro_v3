@@ -117,6 +117,9 @@ const GEMINI_THINKING_LEVEL_TRADUCCION = "low";
 // se parten en este nº de grupos y se piden EN PARALELO (cada grupo empieza por una key distinta).
 // 1 = comportamiento antiguo (todo en una llamada).
 const TRADUCCION_GRUPOS_IDIOMAS = 4;
+// NUEVO (3 dic): si Gemini responde "modelo saturado" (503), se espera y se reintenta con estas
+// pausas en segundos (máx. ~41 s en total) antes de dar error.
+const GEMINI_ESPERAS_SATURADO = [3, 6, 12, 20];
 const GEMINI_ENDPOINT_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent";
 const GEMINI_ENDPOINT_URL_INFO_OTROS = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent";
 
@@ -164,6 +167,7 @@ window.GEMINI_ENDPOINT_URL_INFO_OTROS = GEMINI_ENDPOINT_URL_INFO_OTROS;
 window.GEMINI_THINKING_LEVEL = GEMINI_THINKING_LEVEL;
 window.GEMINI_THINKING_LEVEL_TRADUCCION = GEMINI_THINKING_LEVEL_TRADUCCION;
 window.TRADUCCION_GRUPOS_IDIOMAS = TRADUCCION_GRUPOS_IDIOMAS;
+window.GEMINI_ESPERAS_SATURADO = GEMINI_ESPERAS_SATURADO;
 window.TRADUCCION_TAMANO_LOTE = TRADUCCION_TAMANO_LOTE;
 window.INFO_EXTENDIDA_TAMANO_LOTE = INFO_EXTENDIDA_TAMANO_LOTE;
 window.INFO_OTROS_IDIOMAS_TAMANO_LOTE = INFO_OTROS_IDIOMAS_TAMANO_LOTE;
